@@ -1,0 +1,312 @@
+{
+  "operation_id": "trace.transaction",
+  "domain": "logs",
+  "category": "trace",
+  "summary": "Resolve a transaction id to the journey path traversed, the node sequence executed, and any script errors encountered.",
+  "when_to_use": [
+    "debugging a single failed login when you have a transaction id",
+    "explaining why a specific request was rejected",
+    "isolating which node in a journey threw an error for one user",
+    "confirming whether a script error was the cause of a failure"
+  ],
+  "when_not_to_use": [
+    "you have a username but not a transaction id — use inspect.user.recent_logins first to find candidate txids",
+    "you want all users affected by an error — use correlate.script_error_to_users",
+    "you want a list of recent failures regardless of user — use trace.recent_failures",
+    "the event is older than the tenant's log retention window (typically 30 days for cloud)"
+  ],
+  "deployment_types": ["cloud"],
+  "inputs": {
+    "host": {
+      "type": "string",
+      "required": true,
+      "description": "Connection profile alias or full base URL of the tenant."
+    },
+    "txid": {
+      "type": "string",
+      "required": true,
+      "description": "Transaction id, as it appears in cloud log lines or returned by inspect.user.recent_logins. Some sources prefix the txid; the operation accepts either form."
+    },
+    "start": {
+      "type": "string",
+      "format": "date-time",
+      "required": false,
+      "description": "ISO-8601 start of the search window. Required if time_window_hours is not supplied."
+    },
+    "end": {
+      "type": "string",
+      "format": "date-time",
+      "required": false,
+      "description": "ISO-8601 end of the search window. Defaults to the current time if start is supplied without end."
+    },
+    "time_window_hours": {
+      "type": "number",
+      "required": false,
+      "default": 24,
+      "description": "Convenience: search the last N hours from now. Ignored if start is supplied."
+    },
+    "include_script_bodies": {
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "If true, the response includes the source of any scripts whose execution is referenced in the trace. Adds 1..N transport calls."
+    }
+  },
+  "input_schema": {
+    "type": "object",
+    "required": ["host", "txid"],
+    "properties": {
+      "host": { "type": "string" },
+      "txid": { "type": "string" },
+      "start": { "type": "string", "format": "date-time" },
+      "end": { "type": "string", "format": "date-time" },
+      "time_window_hours": { "type": "number", "minimum": 0.1, "maximum": 720 },
+      "include_script_bodies": { "type": "boolean" }
+    },
+    "oneOf": [
+      { "required": ["start"] },
+      { "required": ["time_window_hours"] },
+      { "not": { "required": ["start", "time_window_hours"] } }
+    ],
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "required": ["operation_id", "ok"],
+    "properties": {
+      "operation_id": { "const": "trace.transaction" },
+      "catalog_version": { "type": "string" },
+      "host": { "type": "string" },
+      "ok": { "type": "boolean" },
+      "result": {
+        "type": "object",
+        "properties": {
+          "txid": { "type": "string" },
+          "window": {
+            "type": "object",
+            "properties": {
+              "start": { "type": "string", "format": "date-time" },
+              "end": { "type": "string", "format": "date-time" }
+            }
+          },
+          "user_ref": {
+            "description": "Identity associated with the transaction, if resolvable.",
+            "type": "object",
+            "properties": {
+              "host": { "type": "string" },
+              "realm": { "type": "string" },
+              "type": { "const": "user" },
+              "id": { "type": "string" },
+              "username": { "type": "string" }
+            }
+          },
+          "journey_ref": {
+            "type": "object",
+            "properties": {
+              "host": { "type": "string" },
+              "realm": { "type": "string" },
+              "type": { "const": "journey" },
+              "id": { "type": "string" },
+              "content_hash": { "type": "string" }
+            }
+          },
+          "node_sequence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "node_id": { "type": "string" },
+                "node_type": { "type": "string" },
+                "outcome": { "type": "string" },
+                "timestamp": { "type": "string", "format": "date-time" },
+                "elapsed_ms": { "type": "number" }
+              }
+            }
+          },
+          "script_events": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "script_ref": {
+                  "type": "object",
+                  "properties": {
+                    "host": { "type": "string" },
+                    "realm": { "type": "string" },
+                    "type": { "const": "script" },
+                    "id": { "type": "string" },
+                    "content_hash": { "type": "string" }
+                  }
+                },
+                "node_id": { "type": "string" },
+                "level": { "enum": ["debug", "info", "warn", "error"] },
+                "message": { "type": "string" },
+                "stack": { "type": "string" },
+                "line": { "type": "number" },
+                "script_body": { "type": "string", "description": "Present only if include_script_bodies=true." }
+              }
+            }
+          },
+          "outcome": {
+            "type": "object",
+            "properties": {
+              "status": { "enum": ["success", "failure", "incomplete"] },
+              "reason": { "type": "string" }
+            }
+          },
+          "raw_log_sources": {
+            "type": "array",
+            "items": { "type": "string" }
+          }
+        }
+      },
+      "warnings": { "type": "array" },
+      "diagnostics": { "type": "object" }
+    }
+  },
+  "example_call": {
+    "host": "alpha-prod",
+    "txid": "1b3c5d7e-9f02-4a6b-8c0d-2e4f6a8b0c2d",
+    "time_window_hours": 24,
+    "include_script_bodies": false
+  },
+  "example_response": {
+    "operation_id": "trace.transaction",
+    "catalog_version": "2026.05.0",
+    "host": "alpha-prod",
+    "ok": true,
+    "result": {
+      "txid": "1b3c5d7e-9f02-4a6b-8c0d-2e4f6a8b0c2d",
+      "window": {
+        "start": "2026-05-01T14:00:00Z",
+        "end": "2026-05-02T14:00:00Z"
+      },
+      "user_ref": {
+        "host": "alpha-prod",
+        "realm": "alpha",
+        "type": "user",
+        "id": "5f9d3a2c-...-7e",
+        "username": "jdoe"
+      },
+      "journey_ref": {
+        "host": "alpha-prod",
+        "realm": "alpha",
+        "type": "journey",
+        "id": "Login",
+        "content_hash": "sha256:a1b2..."
+      },
+      "node_sequence": [
+        {
+          "node_id": "PageNode-1",
+          "node_type": "PageNode",
+          "outcome": "true",
+          "timestamp": "2026-05-01T14:32:08.412Z",
+          "elapsed_ms": 18
+        },
+        {
+          "node_id": "ScriptedDecision-Risk",
+          "node_type": "ScriptedDecisionNode",
+          "outcome": "ERROR",
+          "timestamp": "2026-05-01T14:32:08.476Z",
+          "elapsed_ms": 64
+        }
+      ],
+      "script_events": [
+        {
+          "script_ref": {
+            "host": "alpha-prod",
+            "realm": "alpha",
+            "type": "script",
+            "id": "RiskScoring-AM",
+            "content_hash": "sha256:c3d4..."
+          },
+          "node_id": "ScriptedDecision-Risk",
+          "level": "error",
+          "message": "TypeError: Cannot read property 'score' of undefined",
+          "line": 42
+        }
+      ],
+      "outcome": {
+        "status": "failure",
+        "reason": "ScriptedDecisionNode threw"
+      },
+      "raw_log_sources": ["am-everything"]
+    },
+    "warnings": [],
+    "diagnostics": {
+      "underlying_calls": 3,
+      "elapsed_ms": 812,
+      "log_sources": ["am-everything"]
+    }
+  },
+  "underlying_apis": [
+    "GET /monitoring/logs?source=am-everything&transactionId={txid}",
+    "GET /am/json/{realm}/realm-config/authentication/authenticationtrees/trees/{treeId}",
+    "GET /am/json/{realm}/scripts/{scriptId}"
+  ],
+  "common_failures": [
+    "Transaction id not found within the requested window",
+    "Log source 'am-everything' not enabled in the tenant",
+    "Time window exceeds tenant log retention",
+    "Multiple journeys touched the same txid (rare; surfaced as a warning, not an error)"
+  ],
+  "error_modes": [
+    {
+      "code": "txid_not_found",
+      "meaning": "No log entries match the supplied transaction id within the requested window.",
+      "retryable": false,
+      "suggested_action": "Widen the time window via time_window_hours, or call inspect.user.recent_logins to find candidate txids."
+    },
+    {
+      "code": "log_source_disabled",
+      "meaning": "The required log source is not enabled in this tenant; the trace cannot be reconstructed.",
+      "retryable": false,
+      "suggested_action": "Ask the user to enable the 'am-everything' log source or to use a tenant where it is enabled."
+    },
+    {
+      "code": "window_exceeds_retention",
+      "meaning": "The requested window starts before the tenant's log retention horizon.",
+      "retryable": false,
+      "suggested_action": "Narrow the window to within the retention horizon (typically 30 days for cloud)."
+    },
+    {
+      "code": "auth_failed",
+      "meaning": "Authentication to the tenant failed.",
+      "retryable": false,
+      "suggested_action": "Verify the connection profile credentials with `agent profiles show <alias>` or `agent whoami --host <alias>`."
+    },
+    {
+      "code": "rate_limited",
+      "meaning": "The log API rate-limited this query.",
+      "retryable": true,
+      "suggested_action": "Retry after the duration in context.retry_after_seconds; consider narrowing the window."
+    },
+    {
+      "code": "transport_5xx",
+      "meaning": "The PingAIC log API returned a 5xx response.",
+      "retryable": true,
+      "suggested_action": "Retry once after a short delay; if it persists, escalate to PingAIC support."
+    }
+  ],
+  "see_also": {
+    "operations": [
+      "inspect.user.recent_logins",
+      "correlate.script_error_to_users",
+      "inspect.journey",
+      "inspect.script"
+    ],
+    "guides": [
+      "cloud-log-format",
+      "transaction-id-propagation",
+      "journey-script-binding"
+    ],
+    "api_quirks": [
+      "log-source-naming",
+      "pagination"
+    ]
+  },
+  "write": false,
+  "sensitive_inputs": [],
+  "version": "1.0.0",
+  "owner": "platform-team"
+}

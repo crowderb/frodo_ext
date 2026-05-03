@@ -1,0 +1,43 @@
+# Vendored upstream repositories — referenced as external dependencies, not vendored.
+# Clone separately from https://github.com/rockcarver/frodo-lib and
+# https://github.com/rockcarver/frodo-cli when working on integration.
+frodo-lib/
+frodo-cli/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.vscode/
+.idea/
+
+# Node (in case Layer 2/3 ends up Node-based)
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.npm/
+dist/
+build/
+
+# Python (in case Layer 2/3 ends up Python-based)
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Go (in case Layer 2/3 ends up Go-based)
+bin/
+*.test
+*.out
+
+# Local secrets and runtime state
+.env
+.env.local
+*.local.json
+.frodo/

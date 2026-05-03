@@ -1,0 +1,223 @@
+{
+  "operation_id": "inspect.user",
+  "domain": "identity",
+  "category": "inspect",
+  "summary": "Read a managed user with selected attributes and key cross-references (assigned roles, organizations, recent journey activity if requested).",
+  "when_to_use": [
+    "you have a username or user id and need to see the user's current data",
+    "you need to confirm specific attribute values before diagnosing a journey or script issue",
+    "you want to see what roles or organizations a user belongs to"
+  ],
+  "when_not_to_use": [
+    "you need a list of users matching a filter — use query.users",
+    "you need historical changes to the user record — use trace.user_changes",
+    "you need login attempt history — use inspect.user.recent_logins",
+    "the user is a service account, not a managed user — use inspect.service_account"
+  ],
+  "deployment_types": ["cloud", "forgeops", "classic"],
+  "inputs": {
+    "host": {
+      "type": "string",
+      "required": true,
+      "description": "Connection profile alias or full base URL of the tenant."
+    },
+    "realm": {
+      "type": "string",
+      "required": false,
+      "description": "Realm; defaults to the host's primary realm."
+    },
+    "user_lookup": {
+      "type": "object",
+      "required": true,
+      "description": "Exactly one of id or username must be supplied.",
+      "properties": {
+        "id": { "type": "string" },
+        "username": { "type": "string" }
+      }
+    },
+    "fields": {
+      "type": "array",
+      "required": false,
+      "default": ["*"],
+      "description": "List of attribute names to return. Use ['*'] for all standard fields. Sensitive fields require explicit naming."
+    },
+    "include_roles": {
+      "type": "boolean",
+      "required": false,
+      "default": true,
+      "description": "Resolve role memberships and include them in the response."
+    },
+    "include_organizations": {
+      "type": "boolean",
+      "required": false,
+      "default": false,
+      "description": "Resolve organization memberships. Adds 1 transport call."
+    }
+  },
+  "input_schema": {
+    "type": "object",
+    "required": ["host", "user_lookup"],
+    "properties": {
+      "host": { "type": "string" },
+      "realm": { "type": "string" },
+      "user_lookup": {
+        "type": "object",
+        "oneOf": [
+          { "required": ["id"] },
+          { "required": ["username"] }
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "username": { "type": "string" }
+        }
+      },
+      "fields": { "type": "array", "items": { "type": "string" } },
+      "include_roles": { "type": "boolean" },
+      "include_organizations": { "type": "boolean" }
+    },
+    "additionalProperties": false
+  },
+  "output_schema": {
+    "type": "object",
+    "required": ["operation_id", "ok"],
+    "properties": {
+      "operation_id": { "const": "inspect.user" },
+      "catalog_version": { "type": "string" },
+      "host": { "type": "string" },
+      "ok": { "type": "boolean" },
+      "result": {
+        "type": "object",
+        "properties": {
+          "user_ref": {
+            "type": "object",
+            "properties": {
+              "host": { "type": "string" },
+              "realm": { "type": "string" },
+              "type": { "const": "user" },
+              "id": { "type": "string" },
+              "content_hash": { "type": "string" }
+            }
+          },
+          "attributes": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "roles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" }
+              }
+            }
+          },
+          "organizations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": { "type": "string" },
+                "name": { "type": "string" }
+              }
+            }
+          }
+        }
+      },
+      "warnings": { "type": "array" },
+      "diagnostics": { "type": "object" }
+    }
+  },
+  "example_call": {
+    "host": "alpha-prod",
+    "realm": "alpha",
+    "user_lookup": { "username": "jdoe" },
+    "fields": ["userName", "givenName", "sn", "mail", "accountStatus", "lastLoginTime"],
+    "include_roles": true
+  },
+  "example_response": {
+    "operation_id": "inspect.user",
+    "catalog_version": "2026.05.0",
+    "host": "alpha-prod",
+    "ok": true,
+    "result": {
+      "user_ref": {
+        "host": "alpha-prod",
+        "realm": "alpha",
+        "type": "user",
+        "id": "5f9d3a2c-...-7e",
+        "content_hash": "sha256:b2c3..."
+      },
+      "attributes": {
+        "userName": "jdoe",
+        "givenName": "Jane",
+        "sn": "Doe",
+        "mail": "jdoe@example.com",
+        "accountStatus": "active",
+        "lastLoginTime": "2026-05-01T14:32:08Z"
+      },
+      "roles": [
+        { "id": "managed/role/employee", "name": "Employee" }
+      ]
+    },
+    "warnings": [],
+    "diagnostics": {
+      "underlying_calls": 2,
+      "elapsed_ms": 184
+    }
+  },
+  "underlying_apis": [
+    "GET /openidm/managed/user/{id}",
+    "GET /openidm/managed/user?_queryFilter=userName+eq+%22{username}%22",
+    "GET /openidm/managed/user/{id}/authzRoles"
+  ],
+  "common_failures": [
+    "User not found by username",
+    "Multiple users match the username (data quality issue)",
+    "Field requested is not exposed by the managed object schema"
+  ],
+  "error_modes": [
+    {
+      "code": "user_not_found",
+      "meaning": "No managed user matches the supplied id or username.",
+      "retryable": false,
+      "suggested_action": "Confirm the spelling, try the alternative lookup field, or call query.users with a partial match filter."
+    },
+    {
+      "code": "ambiguous_username",
+      "meaning": "More than one user matches the supplied username (should not normally happen).",
+      "retryable": false,
+      "suggested_action": "Use the user id form of user_lookup. Surface this to the user as a data quality issue."
+    },
+    {
+      "code": "unknown_field",
+      "meaning": "A requested field name is not part of the managed user schema in this tenant.",
+      "retryable": false,
+      "suggested_action": "Drop the unknown field or call inspect.realm to learn the schema."
+    },
+    {
+      "code": "auth_failed",
+      "meaning": "Authentication to the tenant failed.",
+      "retryable": false,
+      "suggested_action": "Verify the connection profile credentials with `agent profiles show <alias>`."
+    }
+  ],
+  "see_also": {
+    "operations": [
+      "inspect.user.recent_logins",
+      "trace.transaction",
+      "trace.user_changes",
+      "query.users"
+    ],
+    "guides": [
+      "managed-user-schema"
+    ],
+    "api_quirks": [
+      "realm-headers"
+    ]
+  },
+  "write": false,
+  "sensitive_inputs": [],
+  "version": "1.0.0",
+  "owner": "platform-team"
+}
